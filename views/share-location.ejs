@@ -60,12 +60,22 @@
 
     <!-- Live Leaflet Map -->
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
-      <div class="flex items-center justify-between">
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 class="text-sm font-bold text-white flex items-center gap-2">
           <span class="material-symbols-outlined text-indigo-400">map</span>
-          <span>Live Tracking & Shortest Road Route Map</span>
+          <span>Live Tracking & Actual Path Map</span>
         </h3>
-        <span id="route-distance-badge" class="text-xs font-semibold text-indigo-400">Calculating road route...</span>
+        <div class="flex flex-wrap items-center gap-4 text-xs text-slate-300">
+          <span class="flex items-center gap-1.5">
+            <span class="w-4 h-1 rounded-full bg-blue-500 inline-block"></span>
+            <span>Assigned Route</span>
+          </span>
+          <span class="flex items-center gap-1.5">
+            <span class="w-4 h-1 rounded-full bg-red-500 inline-block"></span>
+            <span>Actual Path Taken</span>
+          </span>
+          <span id="route-distance-badge" class="font-semibold text-indigo-400">Calculating road route...</span>
+        </div>
       </div>
       <div id="live-share-map" class="w-full h-96 rounded-xl border border-slate-800 overflow-hidden z-10"></div>
     </div>
@@ -76,7 +86,9 @@
 <script>
   let isSharing = false;
   let watchId = null;
-  let map, currentMarker, routePolyline;
+  let map, currentMarker, routePolyline, actualPathPolyline;
+  const actualPathCoords = [];
+  const currentUserId = '<%= user._id %>';
 
   const startLat = parseFloat('<%= assignedRoute ? assignedRoute.startLatitude : "" %>');
   const startLng = parseFloat('<%= assignedRoute ? assignedRoute.startLongitude : "" %>');
@@ -92,7 +104,8 @@
       attribution: '© OpenStreetMap'
     }).addTo(map);
 
-    routePolyline = L.polyline([], { color: '#6366f1', weight: 5, opacity: 0.9 }).addTo(map);
+    routePolyline = L.polyline([], { color: '#3b82f6', weight: 5, opacity: 0.85 }).addTo(map);
+    actualPathPolyline = L.polyline([], { color: '#ef4444', weight: 4, opacity: 0.95 }).addTo(map);
 
     // 1. Fetch & Render OSRM Shortest Driving Road Route
     if (startLat && startLng && endLat && endLng) {
@@ -123,6 +136,18 @@
       }
     } else {
       document.getElementById('route-distance-badge').innerText = "No assigned route";
+    }
+
+    // 1b. Load existing actual path history
+    try {
+      const histRes = await fetch(`/api/location/history/${currentUserId}?scope=current_route`);
+      const histData = await histRes.json();
+      if (histData.success && Array.isArray(histData.points) && histData.points.length > 0) {
+        histData.points.forEach(p => actualPathCoords.push([p.latitude, p.longitude]));
+        actualPathPolyline.setLatLngs(actualPathCoords);
+      }
+    } catch (e) {
+      console.error("History fetch error:", e);
     }
 
     // 2. Automatically detect & display User's Real Current GPS Location
@@ -201,6 +226,9 @@
         } else {
           currentMarker.setLatLng([latitude, longitude]);
         }
+
+        actualPathCoords.push([latitude, longitude]);
+        actualPathPolyline.setLatLngs(actualPathCoords);
 
         // Post location update to server
         try {

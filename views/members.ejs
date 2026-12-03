@@ -123,8 +123,9 @@
                         <%= m.role %>
                       </span>
                     </td>
-                    <td class="py-3 px-4 text-right">
+                    <td class="py-3 px-4 text-right space-x-3">
                       <a href="/routes?memberId=<%= m._id %>" class="text-xs text-indigo-400 hover:text-indigo-300 font-medium">Assign Route</a>
+                      <a href="/history?memberId=<%= m._id %>" class="text-xs text-rose-400 hover:text-rose-300 font-medium">Map History</a>
                     </td>
                   </tr>
                 <% }); %>

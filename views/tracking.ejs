@@ -5,19 +5,25 @@
   <%- include('partials/sidebar') %>
 
   <main class="flex-1 p-4 sm:p-6 lg:p-8 space-y-6 overflow-y-auto">
-    
+
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div>
         <h1 class="text-2xl font-bold text-white tracking-tight flex items-center gap-2">
           <span class="material-symbols-outlined text-indigo-400">map</span>
           <span>Family Member Live Tracking</span>
         </h1>
-        <p class="text-sm text-slate-400 mt-1">Real-time GPS tracking map displaying live positions and shortest road route paths</p>
+        <p class="text-sm text-slate-400 mt-1">Displays each member's assigned route (blue) alongside the actual path they took (red)</p>
       </div>
 
-      <div class="flex items-center gap-2 text-xs text-slate-400 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl">
-        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-        <span>Polling live updates every 5s</span>
+      <div class="flex flex-wrap items-center gap-3">
+        <a href="/history" class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-300 hover:bg-indigo-600/30 text-xs font-semibold transition">
+          <span class="material-symbols-outlined text-base">history</span>
+          <span>Full Map History</span>
+        </a>
+        <div class="flex items-center gap-2 text-xs text-slate-400 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+          <span>Polling live updates every 5s</span>
+        </div>
       </div>
     </div>
 
@@ -32,6 +38,23 @@
 
     <!-- Live Map Card -->
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-slate-300">
+        <div class="flex flex-wrap items-center gap-4">
+          <span class="flex items-center gap-2">
+            <span class="w-5 h-1.5 rounded-full bg-blue-500 inline-block"></span>
+            <span>Assigned Route</span>
+          </span>
+          <span class="flex items-center gap-2">
+            <span class="w-5 h-1.5 rounded-full bg-red-500 inline-block"></span>
+            <span>Actual Path Taken</span>
+          </span>
+          <span class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block"></span>
+            <span>Live Position</span>
+          </span>
+        </div>
+        <span class="text-slate-400" id="tracking-summary">Loading...</span>
+      </div>
       <div id="live-tracking-map" class="w-full h-[550px] rounded-xl border border-slate-800 overflow-hidden z-10"></div>
     </div>
 
@@ -40,11 +63,13 @@
 
 <script>
   let map;
+  let initialBoundsFitted = false;
   const memberMarkers = {};
-  const routePolylines = {};
+  const assignedRouteLayers = {};
+  const actualPathPolylines = {};
 
   document.addEventListener('DOMContentLoaded', () => {
-    map = L.map('live-tracking-map').setView([28.6139, 77.2090], 11);
+    map = L.map('live-tracking-map').setView([28.6139, 77.2090], 12);
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
@@ -78,39 +103,78 @@
 
       const locations = data.locations || [];
       const routes = data.routes || [];
+      const histories = data.histories || {};
 
       let hasAlert = false;
+      const boundsPoints = [];
 
-      // Render routes with OSRM shortest road paths
+      // 1. Render assigned routes in blue (OSRM road path)
       for (const r of routes) {
-        if (!routePolylines[r._id]) {
-          L.marker([r.startLatitude, r.startLongitude]).addTo(map).bindPopup("Route Start");
-          L.marker([r.endLatitude, r.endLongitude]).addTo(map).bindPopup("Destination");
-          
-          const color = r.status === 'off_route' ? '#f43f5e' : '#6366f1';
+        const routeKey = `${r.startLatitude},${r.startLongitude}->${r.endLatitude},${r.endLongitude}`;
+        const existing = assignedRouteLayers[r._id];
+
+        if (!existing || existing.routeKey !== routeKey) {
+          if (existing) {
+            map.removeLayer(existing.polyline);
+            map.removeLayer(existing.startMarker);
+            map.removeLayer(existing.endMarker);
+          }
+
+          const startMarker = L.marker([r.startLatitude, r.startLongitude]).addTo(map).bindPopup('Assigned Start');
+          const endMarker = L.marker([r.endLatitude, r.endLongitude]).addTo(map).bindPopup('Assigned Destination');
           const roadPoints = await fetchOSRMRoutePoints(r.startLatitude, r.startLongitude, r.endLatitude, r.endLongitude);
-          
-          routePolylines[r._id] = L.polyline(roadPoints, { color, weight: 5 }).addTo(map);
+          const polyline = L.polyline(roadPoints, { color: '#3b82f6', weight: 5, opacity: 0.8 }).addTo(map);
+
+          assignedRouteLayers[r._id] = { routeKey, polyline, startMarker, endMarker };
         }
 
+        boundsPoints.push([r.startLatitude, r.startLongitude], [r.endLatitude, r.endLongitude]);
         if (r.status === 'off_route') {
           hasAlert = true;
         }
       }
 
-      // Render live member markers
+      // 2. Render actual taken paths in red from recorded GPS history
+      for (const [memberId, pts] of Object.entries(histories)) {
+        const latLngs = (pts || []).map(p => [p.latitude, p.longitude]);
+        if (latLngs.length === 0) continue;
+
+        latLngs.forEach(pt => boundsPoints.push(pt));
+
+        if (actualPathPolylines[memberId]) {
+          actualPathPolylines[memberId].setLatLngs(latLngs);
+        } else {
+          actualPathPolylines[memberId] = L.polyline(latLngs, {
+            color: '#ef4444',
+            weight: 4,
+            opacity: 0.95
+          }).addTo(map).bindPopup('Actual Path Taken');
+        }
+      }
+
+      // 3. Render live member markers
       locations.forEach(loc => {
+        const mId = loc.memberId ? loc.memberId._id : loc.memberId;
         const mName = loc.memberId ? loc.memberId.name : 'Member';
         const latLng = [loc.latitude, loc.longitude];
+        boundsPoints.push(latLng);
+
+        const popupHtml = `<b>${mName}</b><br>Updated: ${new Date(loc.updatedAt).toLocaleTimeString()}<br><a href="/history?memberId=${mId}" style="color:#4f46e5;font-weight:600;">View Map History →</a>`;
 
         if (memberMarkers[loc._id]) {
-          memberMarkers[loc._id].setLatLng(latLng);
+          memberMarkers[loc._id].setLatLng(latLng).setPopupContent(popupHtml);
         } else {
-          memberMarkers[loc._id] = L.marker(latLng)
-            .addTo(map)
-            .bindPopup(`<b>${mName}</b><br>Updated: ${new Date(loc.updatedAt).toLocaleTimeString()}`);
+          memberMarkers[loc._id] = L.marker(latLng).addTo(map).bindPopup(popupHtml);
         }
       });
+
+      if (!initialBoundsFitted && boundsPoints.length > 0) {
+        map.fitBounds(L.latLngBounds(boundsPoints).pad(0.15));
+        initialBoundsFitted = true;
+      }
+
+      document.getElementById('tracking-summary').innerText =
+        `${locations.length} active member${locations.length === 1 ? '' : 's'} • ${routes.length} assigned route${routes.length === 1 ? '' : 's'}`;
 
       const alertBanner = document.getElementById('admin-alert-banner');
       if (hasAlert) {
@@ -120,7 +184,7 @@
       }
 
     } catch (e) {
-      console.error("Failed to fetch group locations:", e);
+      console.error('Failed to fetch group locations:', e);
     }
   }
 </script>

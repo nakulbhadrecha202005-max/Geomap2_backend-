@@ -15,15 +15,29 @@ const haversineDistanceMeters = (lat1, lon1, lat2, lon2) => {
   return R * c; // Distance in meters
 };
 
-// Calculate minimum distance (meters) from a point to a route line segment
+// Calculate minimum distance (meters) from a point to a route line segment AB
 const distanceFromRouteSegment = (pLat, pLng, sLat, sLng, eLat, eLng) => {
-  // Distance to start point
-  const distStart = haversineDistanceMeters(pLat, pLng, sLat, sLng);
-  // Distance to end point
-  const distEnd = haversineDistanceMeters(pLat, pLng, eLat, eLng);
-  
-  // Approximate minimum distance to route line
-  return Math.min(distStart, distEnd);
+  const latScale = 111320;
+  const avgLatRad = (((sLat + eLat) / 2) * Math.PI) / 180;
+  const lngScale = 111320 * Math.cos(avgLatRad);
+
+  const bx = (eLng - sLng) * lngScale;
+  const by = (eLat - sLat) * latScale;
+  const px = (pLng - sLng) * lngScale;
+  const py = (pLat - sLat) * latScale;
+
+  const abLenSq = bx * bx + by * by;
+  if (abLenSq === 0) {
+    return haversineDistanceMeters(pLat, pLng, sLat, sLng);
+  }
+
+  let t = (px * bx + py * by) / abLenSq;
+  t = Math.max(0, Math.min(1, t));
+
+  const closestLat = sLat + t * (eLat - sLat);
+  const closestLng = sLng + t * (eLng - sLng);
+
+  return haversineDistanceMeters(pLat, pLng, closestLat, closestLng);
 };
 
 // Check if user is out of route (threshold: 500 meters)

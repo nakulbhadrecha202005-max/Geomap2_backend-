@@ -1,7 +1,15 @@
 const Group = require('../models/groupModel');
 const Route = require('../models/routeModel');
 const LiveLocation = require('../models/liveLocationModel');
+const User = require('../models/userModel');
 const routeService = require('../services/routeService');
+
+// Helper: verify member belongs to admin's group
+const isMemberInAdminGroup = async (adminId, memberId) => {
+  const group = await Group.findOne({ adminId });
+  if (!group) return false;
+  return group.members.some(id => id.toString() === memberId.toString());
+};
 
 // GET /routes - Admin Route Assignment Page
 const renderRoutesPage = async (req, res) => {
@@ -36,6 +44,11 @@ const handleAssignRoute = async (req, res) => {
 
     if (!memberId || !startLatitude || !startLongitude || !endLatitude || !endLongitude) {
       throw new Error('Please provide member selection and all start/end coordinates.');
+    }
+
+    const authorized = await isMemberInAdminGroup(req.user._id, memberId);
+    if (!authorized) {
+      throw new Error('Selected member does not belong to your family group.');
     }
 
     const assignedRoute = await routeService.assignRoute({
@@ -115,19 +128,34 @@ const renderLiveTrackingPage = async (req, res) => {
   }
 };
 
+// GET /history - Admin Member Route History Page
+const renderHistoryPage = async (req, res) => {
+  try {
+    const group = await Group.findOne({ adminId: req.user._id }).populate('members', 'name email');
+    const members = group ? group.members : [];
+    const selectedMemberId = req.query.memberId || (members.length > 0 ? members[0]._id : null);
+
+    res.render('history', {
+      title: 'Member Map History - Guardian System',
+      group,
+      members,
+      selectedMemberId
+    });
+  } catch (error) {
+    res.status(500).render('error', { title: 'History Error', message: error.message });
+  }
+};
+
 // POST /api/location/update - JSON API endpoint for Live GPS updates
 const apiUpdateLocation = async (req, res) => {
   try {
-    const { latitude, longitude } = req.body;
-    if (!latitude || !longitude) {
-      return res.status(400).json({ success: false, message: 'Latitude and Longitude are required.' });
+    const lat = parseFloat(req.body.latitude);
+    const lng = parseFloat(req.body.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return res.status(400).json({ success: false, message: 'Valid Latitude and Longitude are required.' });
     }
 
-    const result = await routeService.updateLiveLocation(
-      req.user._id,
-      parseFloat(latitude),
-      parseFloat(longitude)
-    );
+    const result = await routeService.updateLiveLocation(req.user._id, lat, lng);
 
     return res.json({
       success: true,
@@ -145,18 +173,69 @@ const apiGetGroupLocations = async (req, res) => {
   try {
     const group = await Group.findOne({ adminId: req.user._id });
     if (!group) {
-      return res.json({ success: true, data: [] });
+      return res.json({ success: true, locations: [], routes: [], histories: {} });
     }
 
     const memberIds = group.members;
-    const locations = await LiveLocation.find({ memberId: { $in: memberIds } }).populate('memberId', 'name email');
-    const routes = await Route.find({ memberId: { $in: memberIds } });
+    const [locations, routes, histories] = await Promise.all([
+      LiveLocation.find({ memberId: { $in: memberIds } }).populate('memberId', 'name email'),
+      Route.find({ memberId: { $in: memberIds } }),
+      routeService.getGroupLocationHistories(memberIds)
+    ]);
 
     return res.json({
       success: true,
       locations,
-      routes
+      routes,
+      histories
     });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// GET /api/location/history/:memberId - JSON API endpoint for Member actual path history
+const apiGetMemberHistory = async (req, res) => {
+  try {
+    const { memberId } = req.params;
+    const isSelf = req.user._id.toString() === memberId.toString();
+    const isAdminAuthorized = req.user.role === 'admin' && await isMemberInAdminGroup(req.user._id, memberId);
+
+    if (!isSelf && !isAdminAuthorized) {
+      return res.status(403).json({ success: false, message: 'Access denied for this member history.' });
+    }
+
+    const { scope, from, to } = req.query;
+    const [historyData, liveLocation, member] = await Promise.all([
+      routeService.getMemberLocationHistory(memberId, { scope, from, to }),
+      LiveLocation.findOne({ memberId }).lean(),
+      User.findById(memberId).select('name email').lean()
+    ]);
+
+    return res.json({
+      success: true,
+      member,
+      route: historyData.route,
+      liveLocation,
+      points: historyData.points,
+      stats: historyData.stats
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// DELETE /api/location/history/:memberId - Clear recorded path history for a member
+const apiClearMemberHistory = async (req, res) => {
+  try {
+    const { memberId } = req.params;
+    const authorized = await isMemberInAdminGroup(req.user._id, memberId);
+    if (!authorized) {
+      return res.status(403).json({ success: false, message: 'Access denied for this member.' });
+    }
+
+    await routeService.clearMemberLocationHistory(memberId);
+    return res.json({ success: true, message: 'Location history cleared.' });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -168,6 +247,9 @@ module.exports = {
   renderMemberRoutePage,
   renderShareLocationPage,
   renderLiveTrackingPage,
+  renderHistoryPage,
   apiUpdateLocation,
-  apiGetGroupLocations
+  apiGetGroupLocations,
+  apiGetMemberHistory,
+  apiClearMemberHistory
 };

@@ -17,7 +17,10 @@ const createFamilyGroup = async (adminId, groupName) => {
   });
 
   // Assign group ID to admin user
-  await User.findByIdAndUpdate(adminId, { groupId: group._id });
+  await User.findByIdAndUpdate(adminId, {
+    groupId: group._id,
+    $addToSet: { groupIds: group._id }
+  });
   return group;
 };
 
@@ -28,28 +31,49 @@ const addMemberToGroup = async (adminId, { name, email, password }) => {
     throw new Error('Please create a family group first.');
   }
 
+  const normalizedEmail = email.trim().toLowerCase();
+
   // Check if user with email already exists
-  let member = await User.findOne({ email });
+  let member = await User.findOne({ email: normalizedEmail });
 
   if (member) {
-    if (member.groupId) {
-      throw new Error('This user already belongs to a family group.');
+    if (group.adminId.equals(member._id)) {
+      throw new Error('You cannot add yourself as a member of your own family group.');
     }
-    member.groupId = group._id;
+
+    const alreadyInThisGroup = group.members.some(id => id.equals(member._id));
+    if (alreadyInThisGroup) {
+      throw new Error('This user is already a member of your family group.');
+    }
+
+    // Allow users to belong to multiple family groups
+    if (!Array.isArray(member.groupIds)) {
+      member.groupIds = [];
+    }
+    if (member.groupId && !member.groupIds.some(id => id.equals(member.groupId))) {
+      member.groupIds.push(member.groupId);
+    }
+    if (!member.groupIds.some(id => id.equals(group._id))) {
+      member.groupIds.push(group._id);
+    }
+    if (!member.groupId) {
+      member.groupId = group._id;
+    }
     await member.save();
   } else {
     // Create new member user account
     member = await User.create({
-      name,
-      email,
+      name: name.trim(),
+      email: normalizedEmail,
       password: password || '123456', // default password if not provided
       role: 'member',
-      groupId: group._id
+      groupId: group._id,
+      groupIds: [group._id]
     });
   }
 
   // Add to group members array if not already present
-  if (!group.members.includes(member._id)) {
+  if (!group.members.some(id => id.equals(member._id))) {
     group.members.push(member._id);
     await group.save();
   }

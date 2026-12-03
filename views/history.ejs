@@ -1,0 +1,362 @@
+<%- include('partials/navbar') %>
+<%- include('partials/drawer') %>
+
+<div class="flex min-h-[calc(100vh-4rem)] bg-slate-950 text-slate-100">
+  <%- include('partials/sidebar') %>
+
+  <main class="flex-1 p-4 sm:p-6 lg:p-8 space-y-6 overflow-y-auto max-w-6xl">
+
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-bold text-white tracking-tight flex items-center gap-2">
+          <span class="material-symbols-outlined text-rose-400">history</span>
+          <span>Member Map History (Actual Path Taken)</span>
+        </h1>
+        <p class="text-sm text-slate-400 mt-1">Compare the assigned route (blue) against the actual GPS path traveled by your family member (red)</p>
+      </div>
+    </div>
+
+    <% if (!group || members.length === 0) { %>
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center space-y-3 shadow-xl">
+        <span class="material-symbols-outlined text-4xl text-slate-500">group_off</span>
+        <h2 class="text-lg font-bold text-white">No Family Members Found</h2>
+        <p class="text-xs text-slate-400">Create a family group and add members first to inspect their route history.</p>
+        <a href="/members" class="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl transition">
+          <span>Manage Members</span>
+        </a>
+      </div>
+    <% } else { %>
+
+      <!-- Filter & Controls Card -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+        <div>
+          <label for="history-member" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Family Member</label>
+          <select id="history-member" class="w-full bg-slate-950 border border-slate-800 text-white text-xs rounded-xl px-3 py-2.5 focus:outline-none focus:border-indigo-500">
+            <% members.forEach(m => { %>
+              <option value="<%= m._id %>" <%= selectedMemberId && selectedMemberId.toString() === m._id.toString() ? 'selected' : '' %>>
+                <%= m.name %> (<%= m.email %>)
+              </option>
+            <% }); %>
+          </select>
+        </div>
+
+        <div>
+          <label for="history-scope" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Trip Scope</label>
+          <select id="history-scope" class="w-full bg-slate-950 border border-slate-800 text-white text-xs rounded-xl px-3 py-2.5 focus:outline-none focus:border-indigo-500">
+            <option value="all" selected>All Recorded History</option>
+            <option value="current_route">Current Assigned Route</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="history-from" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">From Date</label>
+          <input type="date" id="history-from" class="w-full bg-slate-950 border border-slate-800 text-white text-xs rounded-xl px-3 py-2.5 focus:outline-none focus:border-indigo-500">
+        </div>
+
+        <div>
+          <label for="history-to" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">To Date</label>
+          <input type="date" id="history-to" class="w-full bg-slate-950 border border-slate-800 text-white text-xs rounded-xl px-3 py-2.5 focus:outline-none focus:border-indigo-500">
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="loadHistory()" class="flex-1 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1.5">
+            <span class="material-symbols-outlined text-base">refresh</span>
+            <span>Load</span>
+          </button>
+          <button type="button" onclick="clearHistory()" title="Clear Member History" class="px-3 py-2.5 bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/30 text-rose-400 text-xs font-semibold rounded-xl transition flex items-center justify-center">
+            <span class="material-symbols-outlined text-base">delete</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Summary Stats -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-slate-900 border border-slate-800 p-4 rounded-2xl shadow-xl">
+          <p class="text-xs text-slate-400">Assigned Route Distance</p>
+          <p class="text-lg font-bold text-blue-400 mt-1" id="stat-assigned-dist">--</p>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 p-4 rounded-2xl shadow-xl">
+          <p class="text-xs text-slate-400">Actual Distance Traveled</p>
+          <p class="text-lg font-bold text-rose-400 mt-1" id="stat-actual-dist">--</p>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 p-4 rounded-2xl shadow-xl">
+          <p class="text-xs text-slate-400">Recorded GPS Points</p>
+          <p class="text-lg font-bold text-white mt-1" id="stat-points">0</p>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 p-4 rounded-2xl shadow-xl">
+          <p class="text-xs text-slate-400">Recorded Time Span</p>
+          <p class="text-xs font-semibold text-emerald-400 mt-1.5" id="stat-timespan">No records yet</p>
+        </div>
+      </div>
+
+      <!-- Map Container -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-slate-300">
+          <div class="flex flex-wrap items-center gap-4">
+            <span class="flex items-center gap-2">
+              <span class="w-5 h-1.5 rounded-full bg-blue-500 inline-block"></span>
+              <span>Assigned Route</span>
+            </span>
+            <span class="flex items-center gap-2">
+              <span class="w-5 h-1.5 rounded-full bg-red-500 inline-block"></span>
+              <span>Actual Path Taken</span>
+            </span>
+            <span class="flex items-center gap-2">
+              <span class="w-3 h-3 rounded-full bg-emerald-400 inline-block"></span>
+              <span>Actual Start</span>
+            </span>
+            <span class="flex items-center gap-2">
+              <span class="w-3 h-3 rounded-full bg-red-500 ring-2 ring-white inline-block"></span>
+              <span>Latest Recorded Position</span>
+            </span>
+          </div>
+          <span class="text-slate-400" id="history-status-label">Ready</span>
+        </div>
+
+        <div id="history-map" class="w-full h-[520px] rounded-xl border border-slate-800 overflow-hidden z-10"></div>
+      </div>
+
+      <!-- Waypoint Log Table -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold text-white flex items-center gap-2">
+            <span class="material-symbols-outlined text-rose-400 text-lg">timeline</span>
+            <span>Actual Path Waypoints</span>
+          </h2>
+          <span class="text-xs text-slate-400" id="waypoint-count-label">0 waypoints</span>
+        </div>
+        <div class="max-h-64 overflow-y-auto overflow-x-auto">
+          <table class="w-full text-left text-xs text-slate-300">
+            <thead class="bg-slate-800/60 text-slate-400 uppercase text-[10px] tracking-wider sticky top-0">
+              <tr>
+                <th class="py-2.5 px-3 rounded-l-lg">#</th>
+                <th class="py-2.5 px-3">Timestamp</th>
+                <th class="py-2.5 px-3">Latitude</th>
+                <th class="py-2.5 px-3 rounded-r-lg">Longitude</th>
+              </tr>
+            </thead>
+            <tbody id="waypoint-table-body" class="divide-y divide-slate-800">
+              <tr>
+                <td colspan="4" class="py-6 text-center text-slate-500">Select a member to view recorded path waypoints.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    <% } %>
+
+  </main>
+</div>
+
+<% if (group && members.length > 0) { %>
+<script>
+  let historyMap;
+  let layerGroup;
+
+  document.addEventListener('DOMContentLoaded', () => {
+    historyMap = L.map('history-map').setView([28.6139, 77.2090], 12);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© OpenStreetMap'
+    }).addTo(historyMap);
+
+    layerGroup = L.layerGroup().addTo(historyMap);
+
+    document.getElementById('history-member').addEventListener('change', loadHistory);
+    document.getElementById('history-scope').addEventListener('change', loadHistory);
+
+    loadHistory();
+  });
+
+  async function fetchOSRMRoute(sLat, sLng, eLat, eLng) {
+    try {
+      const url = `https://router.project-osrm.org/route/v1/driving/${sLng},${sLat};${eLng},${eLat}?overview=full&geometries=geojson`;
+      const res = await fetch(url);
+      const data = await res.json();
+      if (data.routes && data.routes.length > 0) {
+        return {
+          coords: data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]),
+          distanceKm: (data.routes[0].distance / 1000).toFixed(2),
+          durationMin: Math.round(data.routes[0].duration / 60)
+        };
+      }
+    } catch (e) {
+      console.error('OSRM Error:', e);
+    }
+    return {
+      coords: [[sLat, sLng], [eLat, eLng]],
+      distanceKm: null,
+      durationMin: null
+    };
+  }
+
+  async function loadHistory() {
+    const memberId = document.getElementById('history-member').value;
+    const scope = document.getElementById('history-scope').value;
+    const from = document.getElementById('history-from').value;
+    const to = document.getElementById('history-to').value;
+    if (!memberId) return;
+
+    const statusLabel = document.getElementById('history-status-label');
+    statusLabel.innerText = 'Loading history...';
+
+    const params = new URLSearchParams({ scope });
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+
+    try {
+      const res = await fetch(`/api/location/history/${memberId}?${params.toString()}`);
+      const data = await res.json();
+      if (!data.success) {
+        statusLabel.innerText = data.message || 'Failed to load history';
+        return;
+      }
+
+      layerGroup.clearLayers();
+      const boundsPoints = [];
+
+      // 1. Render Assigned Route in Blue
+      const route = data.route;
+      if (route) {
+        L.marker([route.startLatitude, route.startLongitude])
+          .bindPopup('<b>Assigned Route Start</b>')
+          .addTo(layerGroup);
+        L.marker([route.endLatitude, route.endLongitude])
+          .bindPopup('<b>Assigned Destination</b>')
+          .addTo(layerGroup);
+
+        const osrm = await fetchOSRMRoute(
+          route.startLatitude,
+          route.startLongitude,
+          route.endLatitude,
+          route.endLongitude
+        );
+
+        L.polyline(osrm.coords, {
+          color: '#3b82f6',
+          weight: 5,
+          opacity: 0.8
+        }).bindPopup('Assigned Safe Route').addTo(layerGroup);
+
+        boundsPoints.push([route.startLatitude, route.startLongitude], [route.endLatitude, route.endLongitude]);
+        document.getElementById('stat-assigned-dist').innerText = osrm.distanceKm
+          ? `${osrm.distanceKm} km (${osrm.durationMin} mins)`
+          : 'Assigned';
+      } else {
+        document.getElementById('stat-assigned-dist').innerText = 'No route assigned';
+      }
+
+      // 2. Render Actual Path Taken in Red
+      const points = data.points || [];
+      const stats = data.stats || {};
+
+      document.getElementById('stat-actual-dist').innerText = `${stats.actualDistanceKm ?? 0} km`;
+      document.getElementById('stat-points').innerText = stats.pointCount ?? 0;
+      document.getElementById('waypoint-count-label').innerText = `${points.length} waypoint${points.length === 1 ? '' : 's'}`;
+
+      if (stats.startTime && stats.endTime) {
+        const startStr = new Date(stats.startTime).toLocaleString();
+        const endStr = new Date(stats.endTime).toLocaleString();
+        document.getElementById('stat-timespan').innerText = `${startStr} → ${endStr}`;
+      } else {
+        document.getElementById('stat-timespan').innerText = 'No location history recorded';
+      }
+
+      if (points.length > 0) {
+        const actualCoords = points.map(p => [p.latitude, p.longitude]);
+        actualCoords.forEach(c => boundsPoints.push(c));
+
+        L.polyline(actualCoords, {
+          color: '#ef4444',
+          weight: 4,
+          opacity: 0.95
+        }).bindPopup('Actual Path Taken').addTo(layerGroup);
+
+        // Actual Start Marker
+        const first = points[0];
+        L.circleMarker([first.latitude, first.longitude], {
+          radius: 7,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: '#10b981',
+          fillOpacity: 1
+        }).bindPopup(`<b>Actual Start</b><br>${new Date(first.recordedAt).toLocaleString()}`).addTo(layerGroup);
+
+        // Intermediate Waypoint Dots (sample if very large)
+        const step = Math.max(1, Math.floor(points.length / 80));
+        for (let i = 1; i < points.length - 1; i += step) {
+          const pt = points[i];
+          L.circleMarker([pt.latitude, pt.longitude], {
+            radius: 3.5,
+            color: '#ef4444',
+            weight: 1,
+            fillColor: '#fca5a5',
+            fillOpacity: 0.9
+          }).bindPopup(`<b>Recorded Point #${i + 1}</b><br>${new Date(pt.recordedAt).toLocaleString()}<br>${pt.latitude.toFixed(5)}, ${pt.longitude.toFixed(5)}`).addTo(layerGroup);
+        }
+
+        // Latest / End Marker
+        const last = points[points.length - 1];
+        L.circleMarker([last.latitude, last.longitude], {
+          radius: 8,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: '#ef4444',
+          fillOpacity: 1
+        }).bindPopup(`<b>Latest Recorded Position</b><br>${new Date(last.recordedAt).toLocaleString()}`).addTo(layerGroup);
+      } else if (data.liveLocation) {
+        const ll = data.liveLocation;
+        boundsPoints.push([ll.latitude, ll.longitude]);
+        L.marker([ll.latitude, ll.longitude])
+          .bindPopup(`<b>Last Known Position</b><br>${new Date(ll.updatedAt).toLocaleString()}`)
+          .addTo(layerGroup);
+      }
+
+      if (boundsPoints.length > 0) {
+        historyMap.fitBounds(L.latLngBounds(boundsPoints).pad(0.15));
+      }
+
+      // Render Waypoint Table (latest first for readability)
+      const tbody = document.getElementById('waypoint-table-body');
+      if (points.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" class="py-6 text-center text-slate-500">No recorded location history for the selected filter.</td></tr>';
+      } else {
+        const rows = [...points].reverse().slice(0, 200).map((pt, idx) => `
+          <tr class="hover:bg-slate-800/40 transition">
+            <td class="py-2 px-3 text-slate-400 font-mono">${points.length - idx}</td>
+            <td class="py-2 px-3 text-white">${new Date(pt.recordedAt).toLocaleString()}</td>
+            <td class="py-2 px-3 font-mono text-emerald-400">${pt.latitude.toFixed(6)}</td>
+            <td class="py-2 px-3 font-mono text-emerald-400">${pt.longitude.toFixed(6)}</td>
+          </tr>
+        `).join('');
+        tbody.innerHTML = rows;
+      }
+
+      statusLabel.innerText = points.length > 0
+        ? `Showing ${points.length} recorded GPS point${points.length === 1 ? '' : 's'}`
+        : 'No GPS path history yet';
+    } catch (e) {
+      console.error('Failed to load history:', e);
+      statusLabel.innerText = 'Error loading history';
+    }
+  }
+
+  async function clearHistory() {
+    const memberId = document.getElementById('history-member').value;
+    if (!memberId) return;
+    if (!confirm('Clear all recorded location history for this member?')) return;
+
+    try {
+      const res = await fetch(`/api/location/history/${memberId}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (data.success) {
+        loadHistory();
+      }
+    } catch (e) {
+      console.error('Failed to clear history:', e);
+    }
+  }
+</script>
+<% } %>

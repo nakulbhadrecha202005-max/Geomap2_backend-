@@ -30,7 +30,13 @@ const userSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Group',
       default: null
-    }
+    },
+    groupIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Group'
+      }
+    ]
   },
   {
     timestamps: true

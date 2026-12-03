@@ -51,8 +51,18 @@
 
       <!-- Leaflet Route Map -->
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
-        <div class="flex items-center justify-between">
-          <h3 class="text-sm font-bold text-white">Assigned Shortest Road Path</h3>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-4 text-xs text-slate-300">
+            <h3 class="text-sm font-bold text-white mr-2">Route & Path Map</h3>
+            <span class="flex items-center gap-1.5">
+              <span class="w-4 h-1 rounded-full bg-blue-500 inline-block"></span>
+              <span>Assigned Route</span>
+            </span>
+            <span class="flex items-center gap-1.5">
+              <span class="w-4 h-1 rounded-full bg-red-500 inline-block"></span>
+              <span>Actual Path Taken</span>
+            </span>
+          </div>
           <a href="/share-location" class="text-xs text-emerald-400 hover:text-emerald-300 font-semibold flex items-center gap-1">
             <span>Share Live Location</span>
             <span class="material-symbols-outlined text-sm">my_location</span>
@@ -73,6 +83,7 @@
     const startLng = parseFloat('<%= assignedRoute.startLongitude %>');
     const endLat = parseFloat('<%= assignedRoute.endLatitude %>');
     const endLng = parseFloat('<%= assignedRoute.endLongitude %>');
+    const currentUserId = '<%= user._id %>';
 
     const map = L.map('member-route-map').setView([startLat, startLng], 12);
 
@@ -84,7 +95,8 @@
     L.marker([startLat, startLng]).addTo(map).bindPopup("Start Location");
     L.marker([endLat, endLng]).addTo(map).bindPopup("Destination");
 
-    const polyline = L.polyline([], { color: '#10b981', weight: 5 }).addTo(map);
+    const polyline = L.polyline([], { color: '#3b82f6', weight: 5, opacity: 0.85 }).addTo(map);
+    const actualPolyline = L.polyline([], { color: '#ef4444', weight: 4, opacity: 0.95 }).addTo(map);
 
     // Fetch shortest driving road path from OSRM
     try {
@@ -110,6 +122,18 @@
     } catch (e) {
       console.error(e);
       polyline.setLatLngs([[startLat, startLng], [endLat, endLng]]);
+    }
+
+    // Overlay actual recorded path taken
+    try {
+      const histRes = await fetch(`/api/location/history/${currentUserId}?scope=current_route`);
+      const histData = await histRes.json();
+      if (histData.success && Array.isArray(histData.points) && histData.points.length > 0) {
+        const actualCoords = histData.points.map(p => [p.latitude, p.longitude]);
+        actualPolyline.setLatLngs(actualCoords);
+      }
+    } catch (e) {
+      console.error('History load error:', e);
     }
   });
 </script>

@@ -28,6 +28,10 @@ const routeSchema = new mongoose.Schema(
       type: String,
       enum: ['assigned', 'active', 'completed', 'off_route'],
       default: 'assigned'
+    },
+    assignedAt: {
+      type: Date,
+      default: Date.now
     }
   },
   {
